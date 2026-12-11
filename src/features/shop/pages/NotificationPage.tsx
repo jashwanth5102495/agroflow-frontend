@@ -21,11 +21,12 @@ import {
   Moon,
   Loader2,
   Share2,
+  Smartphone,
 } from "lucide-react";
 import { API_BASE_URL } from "@/config/api";
 import BannerSlideshow from "@/components/BannerSlideshow";
 
-type NotificationChannel = "WHATSAPP" | "TELEGRAM" | "BOTH";
+type NotificationChannel = "WHATSAPP" | "TELEGRAM" | "BOTH" | "APP" | "ALL";
 type WhatsAppStatus = "DISCONNECTED" | "CONNECTING" | "SCAN_QR" | "CONNECTED";
 
 export default function NotificationPage() {
@@ -51,6 +52,7 @@ export default function NotificationPage() {
   const [isTestingShift2, setIsTestingShift2] = useState(false);
   const [isTestingDaily, setIsTestingDaily] = useState(false);
   const [isTestingTg, setIsTestingTg] = useState(false);
+  const [isTestingApp, setIsTestingApp] = useState(false);
   const [isStandaloneMode, setIsStandaloneMode] = useState(false);
 
   const token = localStorage.getItem("token");
@@ -335,6 +337,33 @@ export default function NotificationPage() {
     }
   };
 
+  // 8. Test Owner Mobile App Alert & Push
+  const handleTestOwnerApp = async () => {
+    setIsTestingApp(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/owner-app/test-report`, {
+        method: "POST",
+        headers: getHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const sent = data.data?.sentCount || 0;
+        const devices = data.data?.activeDevicesCount || 0;
+        toast.success(
+          devices > 0
+            ? `Owner App daily report logged and pushed to ${sent}/${devices} device(s)!`
+            : "Owner App daily report logged! Log in on the Owner Mobile App to receive push alerts."
+        );
+      } else {
+        toast.error(data.message || "Failed to trigger Owner App alert.");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Owner App test error.");
+    } finally {
+      setIsTestingApp(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -404,7 +433,7 @@ export default function NotificationPage() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             <button
               type="button"
               onClick={() => setChannel("WHATSAPP")}
@@ -458,12 +487,48 @@ export default function NotificationPage() {
                 Receive summaries on WhatsApp and Telegram simultaneously
               </p>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setChannel("APP")}
+              className={`p-3.5 rounded-lg border text-left transition-all flex flex-col justify-between ${
+                channel === "APP"
+                  ? "border-violet-500 bg-violet-50/50 dark:bg-violet-950/20 text-violet-900 dark:text-violet-200 ring-2 ring-violet-500/20 shadow-sm"
+                  : "border-border hover:border-muted-foreground/40 text-foreground"
+              }`}
+            >
+              <div className="font-semibold text-sm flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-violet-500"></span>
+                Owner Mobile App
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Push alerts &amp; live PDF reports inside the AgroFlow Owner Android app
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setChannel("ALL")}
+              className={`p-3.5 rounded-lg border text-left transition-all flex flex-col justify-between ${
+                channel === "ALL"
+                  ? "border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-sm"
+                  : "border-border hover:border-muted-foreground/40 text-foreground"
+              }`}
+            >
+              <div className="font-semibold text-sm flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-amber-500"></span>
+                All Channels
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Send daily closing report to Owner App, WhatsApp &amp; Telegram
+              </p>
+            </button>
           </div>
         </CardContent>
       </Card>
 
       {/* 2. WHATSAPP MULTI-DEVICE PAIRING CARD */}
-      {(channel === "WHATSAPP" || channel === "BOTH") && (
+      {(channel === "WHATSAPP" || channel === "BOTH" || channel === "ALL") && (
         <Card className="border shadow-sm border-emerald-500/20">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -592,7 +657,7 @@ export default function NotificationPage() {
         <form onSubmit={handleSave}>
           <CardContent className="space-y-6">
             {/* Recipient WhatsApp Phone Number */}
-            {(channel === "WHATSAPP" || channel === "BOTH") && (
+            {(channel === "WHATSAPP" || channel === "BOTH" || channel === "ALL") && (
               <div className="space-y-2">
                 <Label htmlFor="whatsappPhone" className="flex items-center gap-1.5 font-medium">
                   <Phone className="h-4 w-4 text-emerald-600" />
@@ -616,7 +681,7 @@ export default function NotificationPage() {
             )}
 
             {/* Telegram Chat ID */}
-            {(channel === "TELEGRAM" || channel === "BOTH") && (
+            {(channel === "TELEGRAM" || channel === "BOTH" || channel === "ALL") && (
               <div className="space-y-2">
                 <Label htmlFor="telegram" className="flex items-center gap-1.5 font-medium">
                   <MessageSquare className="h-4 w-4 text-sky-600" />
@@ -724,9 +789,29 @@ export default function NotificationPage() {
                 </div>
               </div>
             </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleTestOwnerApp}
+              disabled={isTestingApp}
+              className="h-auto py-3.5 px-4 border-violet-500/40 hover:bg-violet-50 dark:hover:bg-violet-950/20 text-left flex items-center gap-3 w-full sm:w-auto"
+            >
+              <div className="h-10 w-10 rounded-full bg-violet-100 dark:bg-violet-950 text-violet-600 flex items-center justify-center shrink-0">
+                <Smartphone className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="font-semibold text-sm text-foreground flex items-center gap-1.5">
+                  {isTestingApp ? "Sending Owner App Alert..." : "Test Owner App Alert"}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {isTestingApp ? "Logging daily report & pushing to Android app..." : "Send instant push notification & report snapshot to Owner App"}
+                </div>
+              </div>
+            </Button>
           </div>
 
-          {(channel === "TELEGRAM" || channel === "BOTH") && (
+          {(channel === "TELEGRAM" || channel === "BOTH" || channel === "ALL") && (
             <div className="pt-2 border-t">
               <Button
                 type="button"
