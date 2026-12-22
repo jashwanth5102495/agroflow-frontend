@@ -57,6 +57,7 @@ interface InventoryItem {
     name: string;
     category?: string;
     sku?: string;
+    hsnCode?: string;
     unit?: string;
     purchasePrice?: number;
     sellingPrice: number;
@@ -82,6 +83,7 @@ export default function InventoryPage() {
     name: "",
     category: "",
     unit: "pcs",
+    hsnCode: "",
     purchasePrice: "",
     sellingPrice: "",
     minimumStock: "10",
@@ -97,6 +99,7 @@ export default function InventoryPage() {
     name: string;
     category: string;
     unit: string;
+    hsnCode?: string;
     purchasePrice: number | string;
     sellingPrice: number | string;
     minimumStock: number | string;
@@ -160,6 +163,7 @@ export default function InventoryPage() {
       name: formatProductName(item.productId.name || ""),
       category: item.productId.category || "",
       unit: item.productId.unit && !["kg", "gm", "g", "ml", "L", "ltr"].includes(item.productId.unit) ? item.productId.unit : "pcs",
+      hsnCode: item.productId.hsnCode || "",
       purchasePrice: item.productId.purchasePrice ?? "",
       sellingPrice: item.productId.sellingPrice ?? "",
       minimumStock: item.productId.minimumStock ?? 10,
@@ -192,6 +196,9 @@ export default function InventoryPage() {
       if (editingProduct.minimumStock !== "") {
         payload.minimumStock = Number(editingProduct.minimumStock);
       }
+      if (editingProduct.hsnCode !== undefined) {
+        payload.hsnCode = editingProduct.hsnCode.trim();
+      }
 
       const res = await authFetch(`${API_BASE_URL}/products/${editingProduct._id}`, {
         method: "PATCH",
@@ -218,6 +225,7 @@ export default function InventoryPage() {
                   name: trimmedName,
                   category: payload.category || item.productId.category,
                   unit: payload.unit || item.productId.unit,
+                  hsnCode: payload.hsnCode !== undefined ? payload.hsnCode : item.productId.hsnCode,
                   purchasePrice: payload.purchasePrice !== undefined ? payload.purchasePrice : item.productId.purchasePrice,
                   sellingPrice: payload.sellingPrice !== undefined ? payload.sellingPrice : item.productId.sellingPrice,
                   minimumStock: payload.minimumStock !== undefined ? payload.minimumStock : item.productId.minimumStock,
@@ -368,6 +376,9 @@ export default function InventoryPage() {
         minimumStock: Number(newProduct.minimumStock) || 10,
         initialStock: Number(newProduct.initialStock) || 0,
       };
+      if (newProduct.hsnCode?.trim()) {
+        productPayload.hsnCode = newProduct.hsnCode.trim();
+      }
       if (newProduct.description?.trim()) {
         productPayload.description = newProduct.description.trim();
       }
@@ -390,6 +401,7 @@ export default function InventoryPage() {
         name: "",
         category: "",
         unit: "pcs",
+        hsnCode: "",
         purchasePrice: "",
         sellingPrice: "",
         minimumStock: "10",
@@ -1020,6 +1032,16 @@ export default function InventoryPage() {
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-hsn" className="text-sm font-semibold">HSN Code</Label>
+                <Input
+                  id="edit-hsn"
+                  value={editingProduct.hsnCode || ""}
+                  onChange={(e) => setEditingProduct({ ...editingProduct, hsnCode: e.target.value })}
+                  placeholder="e.g. 31021000"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="edit-purchase-price" className="text-sm font-semibold">Purchase Price (₹)</Label>
@@ -1117,6 +1139,16 @@ export default function InventoryPage() {
                 placeholder="pcs, packet, bottle, box"
                 value={newProduct.unit}
                 onChange={(e) => setNewProduct({ ...newProduct, unit: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-4 items-center gap-4">
+              <Label htmlFor="hsnCode" className="text-right">HSN Code</Label>
+              <Input
+                id="hsnCode"
+                className="col-span-3"
+                placeholder="e.g. 31021000"
+                value={newProduct.hsnCode}
+                onChange={(e) => setNewProduct({ ...newProduct, hsnCode: e.target.value })}
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">

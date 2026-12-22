@@ -104,8 +104,11 @@ export default function AuditSalesPage() {
       year: "numeric",
     });
 
-  const formatCurrency = (value: number) =>
-    `₹${(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const formatCurrency = (value: number) => {
+    const num = Number(value || 0);
+    const sign = num < 0 ? "-" : "";
+    return `${sign}₹${Math.abs(num).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
 
   const getPaymentBadge = (status: string) => {
     switch (status) {
@@ -113,6 +116,8 @@ export default function AuditSalesPage() {
         return <Badge variant="outline" className="bg-success/10 text-success border-success/20">PAID</Badge>;
       case "PARTIAL":
         return <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/20">PARTIAL</Badge>;
+      case "RETURNED":
+        return <Badge variant="outline" className="bg-destructive/10 text-destructive border-destructive/20">RETURNED</Badge>;
       default:
         return <Badge variant="outline" className="bg-destructive/10 text-destructive border-destructive/20">UNPAID</Badge>;
     }
@@ -127,12 +132,18 @@ export default function AuditSalesPage() {
 
     const header = [
       "Invoice Number",
+      "Document Type",
       "Date",
       "Customer",
       "Payment Method",
       "Payment Status",
       "Taxable Value",
-      "Tax",
+      "GST Rate (%)",
+      "Supply Type",
+      "CGST",
+      "SGST",
+      "IGST",
+      "Total Tax",
       "Total",
       "Amount Paid",
       "Amount Due",
@@ -140,12 +151,18 @@ export default function AuditSalesPage() {
 
     const rows = sales.map((sale: any) => [
       sale.invoiceNumber,
+      sale.isReturn ? "Sale Return (SR)" : "Invoice",
       new Date(sale.date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
       sale.customerName,
       sale.paymentMethod,
       sale.paymentStatus,
       sale.taxableValue,
-      sale.tax,
+      sale.gstRate || 0,
+      sale.isInterState ? "Different State" : "Same State",
+      sale.cgst || 0,
+      sale.sgst || 0,
+      sale.igst || 0,
+      sale.tax || 0,
       sale.total,
       sale.amountPaid,
       sale.amountDue,
@@ -272,7 +289,7 @@ export default function AuditSalesPage() {
         </Card>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-medium">Invoices</CardTitle>
@@ -291,10 +308,26 @@ export default function AuditSalesPage() {
             </Card>
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium">Tax (GST)</CardTitle>
+                <CardTitle className="text-sm font-medium">CGST</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">{formatCurrency(summary?.totalTax || 0)}</div>
+                <div className="text-2xl font-bold">{formatCurrency(summary?.totalCGST || 0)}</div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium">SGST</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{formatCurrency(summary?.totalSGST || 0)}</div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium">IGST</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{formatCurrency(summary?.totalIGST || 0)}</div>
               </CardContent>
             </Card>
             <Card>
@@ -337,7 +370,9 @@ export default function AuditSalesPage() {
                         <TableHead>Customer</TableHead>
                         <TableHead className="text-center">Items</TableHead>
                         <TableHead className="text-right">Taxable Value</TableHead>
-                        <TableHead className="text-right">Tax</TableHead>
+                        <TableHead className="text-right">CGST</TableHead>
+                        <TableHead className="text-right">SGST</TableHead>
+                        <TableHead className="text-right">IGST</TableHead>
                         <TableHead className="text-right">Total</TableHead>
                         <TableHead>Payment</TableHead>
                       </TableRow>
@@ -360,13 +395,18 @@ export default function AuditSalesPage() {
                                 {sale.isDateBill && (
                                   <Badge variant="secondary" className="ml-1 text-[10px]">DATE BILL</Badge>
                                 )}
+                                {sale.isReturn && (
+                                  <Badge variant="outline" className="ml-1 text-[10px] bg-destructive/10 text-destructive border-destructive/30">SR</Badge>
+                                )}
                               </div>
                             </TableCell>
                             <TableCell>{formatDate(sale.date)}</TableCell>
                             <TableCell>{sale.customerName}</TableCell>
                             <TableCell className="text-center">{sale.items?.length || 0}</TableCell>
                             <TableCell className="text-right">{formatCurrency(sale.taxableValue)}</TableCell>
-                            <TableCell className="text-right">{formatCurrency(sale.tax)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(sale.cgst || 0)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(sale.sgst || 0)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(sale.igst || 0)}</TableCell>
                             <TableCell className="text-right font-semibold">{formatCurrency(sale.total)}</TableCell>
                             <TableCell>
                               <div className="flex flex-col items-start gap-1">
@@ -377,7 +417,7 @@ export default function AuditSalesPage() {
                           </TableRow>
                           {expandedId === sale._id && (
                             <TableRow>
-                              <TableCell colSpan={8} className="bg-muted/30">
+                              <TableCell colSpan={10} className="bg-muted/30">
                                 {sale.items?.length ? (
                                   <div className="p-2">
                                     <p className="text-xs font-semibold uppercase text-muted-foreground mb-2">

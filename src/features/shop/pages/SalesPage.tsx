@@ -34,6 +34,8 @@ interface Product {
   category?: string;
   description?: string;
   stock?: number;
+  hsnCode?: string;
+  sku?: string;
 }
 
 interface CartItem {
@@ -42,6 +44,7 @@ interface CartItem {
   price: number;
   qty: number;
   total: number;
+  hsnCode?: string;
 }
 
 export default function SalesPage() {
@@ -62,6 +65,11 @@ export default function SalesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [gstRate, setGstRate] = useState<string>("18");
+  const [isInterState, setIsInterState] = useState(false);
+  const [customerAddress, setCustomerAddress] = useState("");
+  const [customerState, setCustomerState] = useState("");
+  const [customerGstin, setCustomerGstin] = useState("");
 
   // Receipt Modal
   const [completedSale, setCompletedSale] = useState<any>(null);
@@ -86,6 +94,20 @@ export default function SalesPage() {
   const [dateBillSubView, setDateBillSubView] = useState<"create" | "track">("create");
   const [dateBillTrackSearch, setDateBillTrackSearch] = useState("");
   const [dateBillFilterDate, setDateBillFilterDate] = useState("");
+  const [dateBillGstRate, setDateBillGstRate] = useState<string>("18");
+  const [dateBillIsInterState, setDateBillIsInterState] = useState(false);
+  const [dateBillCustomerAddress, setDateBillCustomerAddress] = useState("");
+  const [dateBillCustomerState, setDateBillCustomerState] = useState("");
+  const [dateBillCustomerGstin, setDateBillCustomerGstin] = useState("");
+
+  // Sale Return State
+  const [returnSale, setReturnSale] = useState<any>(null);
+  const [returnItems, setReturnItems] = useState<any[]>([]);
+  const [returnReason, setReturnReason] = useState("");
+  const [returnRefundMethod, setReturnRefundMethod] = useState("CASH");
+  const [isLoadingReturnItems, setIsLoadingReturnItems] = useState(false);
+  const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
+  const [returnResult, setReturnResult] = useState<any>(null);
 
   // Cashier Mode
   const [isCashierMode, setIsCashierMode] = useState(false);
@@ -168,7 +190,7 @@ export default function SalesPage() {
         )
       );
     } else {
-      setCart([...cart, { productId: product._id, name: formatProductName(product.name), price: product.sellingPrice, qty: 1, total: product.sellingPrice }]);
+      setCart([...cart, { productId: product._id, name: formatProductName(product.name), price: product.sellingPrice, qty: 1, total: product.sellingPrice, hsnCode: product.hsnCode || "" }]);
     }
   };
 
@@ -177,6 +199,23 @@ export default function SalesPage() {
   };
 
   const grandTotal = cart.reduce((acc, item) => acc + item.total, 0);
+  const gstPercent = Number(gstRate) || 0;
+  const posTax = Number(((grandTotal * gstPercent) / 100).toFixed(2));
+  const posCgst = isInterState ? 0 : Number((posTax / 2).toFixed(2));
+  const posSgst = isInterState ? 0 : Number((posTax - posCgst).toFixed(2));
+  const posIgst = isInterState ? posTax : 0;
+  const billTotal = Number((grandTotal + posTax).toFixed(2));
+
+  const updatePosGst = (nextRate: string, nextInterState: boolean) => {
+    const nextSubtotal = cart.reduce((acc, item) => acc + item.total, 0);
+    const nextTax = Number(((nextSubtotal * (Number(nextRate) || 0)) / 100).toFixed(2));
+    const nextTotal = Number((nextSubtotal + nextTax).toFixed(2));
+    if (paymentMethod === "CASH" && (downPayment === "" || Number(downPayment) === billTotal)) {
+      setDownPayment(nextTotal.toString());
+    }
+    setGstRate(nextRate);
+    setIsInterState(nextInterState);
+  };
 
   const filteredProducts = products.filter((p) => {
     const formatted = formatProductName(p.name);
@@ -187,18 +226,24 @@ export default function SalesPage() {
   const handleOpenCheckout = () => {
     if (cart.length === 0) return;
     
-    // Default down payment to full total for Cash
-    setDownPayment(grandTotal.toString());
+    // Default down payment to full total (with GST) for Cash
+    setDownPayment(billTotal.toString());
     setPaymentMethod("CASH");
     if (selectedFarmer !== "walkin") {
       const f = farmers.find(f => f._id === selectedFarmer);
       if (f) {
         setCustomerName(f.name);
         setCustomerPhone(f.phone || "");
+        setCustomerAddress(f.address || f.village || "");
+        setCustomerState(f.state || "");
+        setCustomerGstin(f.gstin || "");
       }
     } else {
       setCustomerName("");
       setCustomerPhone("");
+      setCustomerAddress("");
+      setCustomerState("");
+      setCustomerGstin("");
     }
     setIsCheckoutOpen(true);
   };
@@ -222,88 +267,271 @@ export default function SalesPage() {
       }
     }
 
-    const printWindow = window.open("", "_blank", "width=420,height=650");
+    const printWindow = window.open("", "_blank", "width=900,height=1000");
     if (!printWindow) {
       window.print();
       return;
     }
 
-    const grandTotal = saleToPrint.total ?? saleToPrint.totalAmount ?? 0;
-    const downPayment = saleToPrint.downPayment ?? saleToPrint.amountPaid ?? 0;
-    const balance = grandTotal - downPayment;
+    const savedShop = (() => {
+      try {
+        return JSON.parse(localStorage.getItem("shop") || "{}");
+      } catch {
+        return {};
+      }
+    })();
+    const shop = { ...savedShop, ...(saleToPrint.shop || {}) };
+
+    const esc = (value: any) =>
+      String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const fmtMoney = (value: number) =>
+      `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const billDate = saleToPrint.saleDate
       ? new Date(saleToPrint.saleDate)
       : (saleToPrint.createdAt ? new Date(saleToPrint.createdAt) : new Date());
+    const fmtDate = (d: Date) =>
+      Number.isNaN(d.getTime()) ? "-" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
 
-    const itemRows = (saleToPrint.cartItems || saleToPrint.items || []).map((item: any) => {
+    const items = saleToPrint.cartItems || saleToPrint.items || [];
+    const grandTotal = Number(saleToPrint.total ?? saleToPrint.totalAmount ?? 0);
+    const amountPaid = Number(saleToPrint.downPayment ?? saleToPrint.amountPaid ?? 0);
+    const amountDue = Number(saleToPrint.amountDue ?? Math.max(0, grandTotal - amountPaid));
+    const subtotal = Number(saleToPrint.subtotal ?? items.reduce((acc: number, it: any) => acc + Number(it.total || 0), 0));
+    const discount = Number(saleToPrint.discount || 0);
+    const taxable = Number((subtotal - discount).toFixed(2));
+    const gstRate = Number(saleToPrint.gstRate || 0);
+    const cgst = Number(saleToPrint.cgst || 0);
+    const sgst = Number(saleToPrint.sgst || 0);
+    const igst = Number(saleToPrint.igst || 0);
+    const legacyTax = Number(saleToPrint.tax || 0);
+    const hasSplit = cgst + sgst + igst > 0;
+
+    const customerName = saleToPrint.customerName || saleToPrint.farmerId?.name || "Walk-in Customer";
+    const customerPhone = saleToPrint.customerPhone || saleToPrint.farmerId?.phone || "";
+    const customerAddress =
+      saleToPrint.customerAddress ||
+      [saleToPrint.farmerId?.address, saleToPrint.farmerId?.village].filter(Boolean).join(", ");
+    const customerState = saleToPrint.customerState || "";
+    const customerGstin = saleToPrint.customerGstin || "";
+    const isInterState = Boolean(saleToPrint.isInterState);
+    const placeOfSupply = customerState || (isInterState ? "Other State" : (shop.state || "-"));
+    const shopAddress = [
+      shop.address,
+      shop.village,
+      shop.district,
+      `${shop.state || ""} ${shop.pincode || ""}`.trim(),
+    ].filter(Boolean).join(", ");
+    const shopInitials = String(shop.name || "AG")
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w: string) => w[0])
+      .join("").toUpperCase();
+    const shopTaxLine = [
+      shop.gstNumber ? `GSTIN: ${esc(shop.gstNumber)}` : "",
+      shop.panNumber ? `PAN: ${esc(shop.panNumber)}` : "",
+    ].filter(Boolean).join(" | ");
+
+    const itemRows = items.map((item: any) => {
       const name = formatProductName(item.name || item.productName || item.productId?.name || "Item");
-      const qty = item.qty || item.quantity || 1;
-      const price = item.price || item.unitPrice || 0;
-      const total = item.total || item.subtotal || qty * price;
+      const hsn = item.hsnCode || item.productId?.hsnCode || item.productId?.sku || "-";
+      const qty = Number(item.qty || item.quantity || 1);
+      const rate = Number(item.price || item.unitPrice || 0);
+      const disc = Number(item.discount || 0);
+      const amount = Number(item.total || 0);
       return `
         <tr>
-          <td style="padding: 4px 0; word-break: break-word;">${name}</td>
-          <td style="padding: 4px 0; text-align: center;">${qty}</td>
-          <td style="padding: 4px 0; text-align: right;">${price}</td>
-          <td style="padding: 4px 0; text-align: right; font-weight: 600;">${total}</td>
-        </tr>
-      `;
+          <td class="item-name">${esc(name)}</td>
+          <td class="center">${esc(hsn)}</td>
+          <td class="center">${qty}</td>
+          <td class="right">${fmtMoney(rate)}</td>
+          <td class="right">${fmtMoney(disc)}</td>
+          <td class="center">${gstRate}%</td>
+          <td class="right">${fmtMoney(amount)}</td>
+        </tr>`;
     }).join("");
+
+    const halfRate = gstRate / 2;
+    const cgstLabel = `CGST${gstRate > 0 && !isInterState ? ` (${halfRate}%)` : ""}`;
+    const sgstLabel = `SGST${gstRate > 0 && !isInterState ? ` (${halfRate}%)` : ""}`;
+    const igstLabel = `IGST${gstRate > 0 && isInterState ? ` (${gstRate}%)` : ""}`;
+
+    let totalsHtml = `<div class="t-row"><span>Taxable Amount</span><span>${fmtMoney(taxable)}</span></div>`;
+    totalsHtml += `<div class="t-row"><span>${esc(cgstLabel)}</span><span>${fmtMoney(hasSplit ? cgst : 0)}</span></div>`;
+    totalsHtml += `<div class="t-row"><span>${esc(sgstLabel)}</span><span>${fmtMoney(hasSplit ? sgst : 0)}</span></div>`;
+    totalsHtml += `<div class="t-row"><span>${esc(igstLabel)}</span><span>${fmtMoney(hasSplit ? igst : 0)}</span></div>`;
+    if (!hasSplit && legacyTax > 0) {
+      totalsHtml += `<div class="t-row"><span>GST (old bill)</span><span>${fmtMoney(legacyTax)}</span></div>`;
+    }
+    totalsHtml += `<div class="t-row total"><span>Total Amount</span><span>${fmtMoney(grandTotal)}</span></div>`;
+    if (amountPaid > 0 || saleToPrint.paymentMethod) {
+      totalsHtml += `<div class="t-row muted"><span>Paid (${esc(saleToPrint.paymentMethod || "CASH")})</span><span>${fmtMoney(amountPaid)}</span></div>`;
+    }
+    if (amountDue > 0) {
+      totalsHtml += `<div class="t-row due"><span>Balance Due</span><span>${fmtMoney(amountDue)}</span></div>`;
+    }
+
+    const bankFields: [string, any][] = [
+      ["Account Name", shop.bankAccountName],
+      ["Bank", shop.bankName],
+      ["Account No.", shop.bankAccountNumber],
+      ["IFSC Code", shop.ifscCode],
+    ];
+    const visibleBankFields = bankFields.filter(([, value]) => Boolean(value));
+    const bankHtml = visibleBankFields.length
+      ? visibleBankFields.map(([label, value]) => `<div class="kv"><span>${esc(label)}:</span><span>${esc(value)}</span></div>`).join("")
+      : `<div class="kv"><span>Bank details not set.</span><span></span></div>`;
+    const termsHtml = shop.termsAndConditions
+      ? `<div style="margin-top: 16px;"><div class="section-title">Terms &amp; Conditions</div><div class="terms">${esc(shop.termsAndConditions).replace(/\n/g, "<br/>")}</div></div>`
+      : "";
+
+    const customerLines = [
+      `<div class="party-name">${esc(customerName)}</div>`,
+      customerAddress ? `<div>${esc(customerAddress)}</div>` : "",
+      customerPhone ? `<div>Mobile: ${esc(customerPhone)}</div>` : "",
+      customerGstin ? `<div>GSTIN: ${esc(customerGstin)}</div>` : "",
+    ].join("");
 
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Invoice - ${saleToPrint.invoiceNumber || "Bill"}</title>
+          <title>Tax Invoice - ${esc(saleToPrint.invoiceNumber || "Bill")}</title>
           <style>
-            @page { margin: 4mm; size: 80mm auto; }
-            body { font-family: monospace, -apple-system, sans-serif; font-size: 12px; color: #000; margin: 0; padding: 10px; width: 300px; }
-            .center { text-align: center; }
-            .bold { font-weight: bold; }
-            .dashed { border-top: 1px dashed #666; margin: 8px 0; }
-            table { width: 100%; border-collapse: collapse; font-size: 11px; }
-            th { border-bottom: 1px dashed #666; padding: 4px 0; }
-            .row { display: flex; justify-content: space-between; padding: 2px 0; }
+            @page { size: A4; margin: 10mm; }
+            * { box-sizing: border-box; }
+            body { font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: #1f2937; margin: 0; padding: 16px; background: #fff; }
+            .sheet { max-width: 820px; margin: 0 auto; }
+            .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid #d7dee8; }
+            .brand { display: flex; gap: 14px; align-items: flex-start; }
+            .logo { width: 64px; height: 64px; border-radius: 8px; background: #1f4e79; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; letter-spacing: 1px; flex-shrink: 0; }
+            .shop-name { font-size: 16px; font-weight: 700; color: #1f4e79; letter-spacing: 0.4px; }
+            .shop-meta { font-size: 11px; line-height: 1.55; color: #374151; margin-top: 3px; }
+            .doc { text-align: right; min-width: 220px; }
+            .doc-title { font-size: 22px; font-weight: 700; color: #1f4e79; letter-spacing: 0.5px; margin: 0; }
+            .doc-sub { font-size: 10px; font-style: italic; color: #6b7280; margin: 2px 0 10px; }
+            .doc-meta { font-size: 11px; line-height: 1.7; }
+            .doc-meta b { color: #111827; }
+            .parties { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #d7dee8; border-radius: 4px; margin-top: 14px; overflow: hidden; }
+            .party { padding: 10px 12px; font-size: 11px; line-height: 1.6; }
+            .party + .party { border-left: 1px solid #d7dee8; }
+            .party-label { font-weight: 700; font-size: 11px; color: #1f4e79; margin-bottom: 2px; }
+            .party-name { font-weight: 700; color: #111827; }
+            table.items { width: 100%; border-collapse: collapse; margin-top: 14px; table-layout: fixed; }
+            table.items th { background: #1f4e79; color: #fff; font-size: 10.5px; text-transform: uppercase; padding: 8px 6px; text-align: left; border: 1px solid #1f4e79; }
+            table.items th.center { text-align: center; }
+            table.items th.right { text-align: right; }
+            table.items td { padding: 7px 6px; border: 1px solid #d7dee8; font-size: 11px; vertical-align: top; }
+            table.items td.item-name { word-break: break-word; font-weight: 600; }
+            table.items td.center { text-align: center; }
+            table.items td.right { text-align: right; white-space: nowrap; }
+            .summary { display: flex; justify-content: flex-end; margin-top: 12px; }
+            .summary-box { width: 300px; border: 1px solid #d7dee8; border-radius: 4px; overflow: hidden; }
+            .t-row { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid #e6ebf2; font-size: 11.5px; }
+            .t-row:last-child { border-bottom: none; }
+            .t-row.total { background: #eef3fa; font-weight: 700; font-size: 12.5px; border-top: 2px solid #1f4e79; }
+            .t-row.muted { color: #4b5563; }
+            .t-row.due { color: #b45309; font-weight: 700; }
+            .bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+            .section-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: #1f4e79; letter-spacing: 0.4px; margin-bottom: 6px; }
+            .kv { display: grid; grid-template-columns: 110px 1fr; font-size: 11px; padding: 2px 0; }
+            .kv span:first-child { color: #4b5563; }
+            .signatory { text-align: center; font-size: 11px; padding-top: 34px; }
+            .signatory .line { border-top: 1px solid #9ca3af; margin: 0 auto 5px; width: 190px; }
+            .terms { font-size: 10.5px; color: #374151; line-height: 1.55; border: 1px solid #d7dee8; border-radius: 4px; padding: 8px 10px; }
+            .foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #d7dee8; display: flex; justify-content: space-between; font-size: 9.5px; color: #6b7280; }
+            @media print { body { padding: 0; } .sheet { max-width: none; } }
           </style>
         </head>
         <body>
-          <div class="center">
-            <h2 style="margin: 0; font-size: 16px;" class="bold">${saleToPrint.shop?.name || "AGRIFLOW SHOP"}</h2>
-            <div style="font-size: 10px; color: #444;">${saleToPrint.shop?.address || ""}</div>
-            <div style="font-size: 10px; color: #444;">Ph: ${saleToPrint.shop?.phone || ""}</div>
-          </div>
-          <div class="dashed"></div>
-          <div style="font-size: 10px;">
-            <div class="row">
-              <span>Inv: <b>${saleToPrint.invoiceNumber || "—"}</b></span>
-              <span>Date: <b>${billDate.toLocaleDateString("en-IN")}</b></span>
+          <div class="sheet">
+            <div class="top">
+              <div class="brand">
+                <div class="logo">${esc(shopInitials)}</div>
+                <div>
+                  <div class="shop-name">${esc(String(shop.name || "AgroFlow Shop").toUpperCase())}</div>
+                  <div class="shop-meta">
+                    ${shopAddress ? `<div>${esc(shopAddress)}</div>` : ""}
+                    ${shop.phone ? `<div>Mobile: ${esc(shop.phone)}</div>` : ""}
+                    ${shop.email ? `<div>Email: ${esc(shop.email)}</div>` : ""}
+                    ${shopTaxLine ? `<div>${shopTaxLine}</div>` : ""}
+                  </div>
+                </div>
+              </div>
+              <div class="doc">
+                <div class="doc-title">TAX INVOICE</div>
+                <div class="doc-sub">ORIGINAL FOR RECIPIENT</div>
+                <div class="doc-meta">
+                  <div>Invoice No.: <b>${esc(saleToPrint.invoiceNumber || "-")}</b></div>
+                  <div>Invoice Date: <b>${fmtDate(billDate)}</b></div>
+                  <div>Due Date: <b>On Receipt</b></div>
+                  <div>Place of Supply: <b>${esc(placeOfSupply)}</b></div>
+                </div>
+              </div>
             </div>
-            <div class="row"><span>Cust: <b>${saleToPrint.customerName || saleToPrint.farmerId?.name || "Walk-in"}</b></span></div>
-            ${saleToPrint.isDateBill ? `<div class="row" style="color: #555;"><span>Type: <b>Date Bill</b></span></div>` : ""}
-            ${saleToPrint.notes ? `<div class="row" style="color: #555;"><span>Notes: ${saleToPrint.notes}</span></div>` : ""}
-          </div>
-          <div class="dashed"></div>
-          <table>
-            <thead>
-              <tr>
-                <th style="text-align: left;">Item</th>
-                <th style="text-align: center; width: 35px;">Qty</th>
-                <th style="text-align: right; width: 45px;">Price</th>
-                <th style="text-align: right; width: 50px;">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${itemRows}
-            </tbody>
-          </table>
-          <div class="dashed"></div>
-          <div class="row bold" style="font-size: 13px;"><span>Grand Total:</span><span>₹${grandTotal.toLocaleString("en-IN")}</span></div>
-          <div class="row"><span>Paid (${saleToPrint.paymentMethod || "CASH"}):</span><span>₹${Number(downPayment).toLocaleString("en-IN")}</span></div>
-          ${saleToPrint.paymentMethod === "CREDIT" || (saleToPrint.amountDue && saleToPrint.amountDue > 0) ? `<div class="row bold"><span>Balance (Credit):</span><span>₹${(saleToPrint.amountDue ?? balance).toLocaleString("en-IN")}</span></div>` : ""}
-          <div class="dashed"></div>
-          <div class="center" style="margin-top: 10px;">
-            <div class="bold" style="font-size: 12px; font-style: italic;">Thanks for visiting! See you again!</div>
-            <div style="font-size: 9px; color: #666; margin-top: 4px;">Software by BluNet IT Services</div>
+
+            <div class="parties">
+              <div class="party">
+                <div class="party-label">BILL TO</div>
+                ${customerLines}
+              </div>
+              <div class="party">
+                <div class="party-label">SHIP TO</div>
+                ${customerLines}
+              </div>
+            </div>
+
+            <table class="items">
+              <colgroup>
+                <col style="width: 31%;" />
+                <col style="width: 13%;" />
+                <col style="width: 8%;" />
+                <col style="width: 13%;" />
+                <col style="width: 11%;" />
+                <col style="width: 9%;" />
+                <col style="width: 15%;" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Item Description</th>
+                  <th class="center">HSN</th>
+                  <th class="center">Qty</th>
+                  <th class="right">Rate (₹)</th>
+                  <th class="right">Discount (₹)</th>
+                  <th class="center">Tax (%)</th>
+                  <th class="right">Amount (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${itemRows}
+              </tbody>
+            </table>
+
+            <div class="summary">
+              <div class="summary-box">
+                ${totalsHtml}
+              </div>
+            </div>
+
+            <div class="bottom">
+              <div>
+                <div class="section-title">Bank Details</div>
+                ${bankHtml}
+              </div>
+              <div class="signatory">
+                <div>For ${esc(shop.name || "AgroFlow Shop")}</div>
+                <div style="height: 34px;"></div>
+                <div class="line"></div>
+                <div>Authorised Signatory</div>
+              </div>
+            </div>
+
+            ${termsHtml}
+
+            <div class="foot">
+              <span>${saleToPrint.isDateBill ? "Date Bill" : "Tax Invoice"}${saleToPrint.notes ? ` • ${esc(saleToPrint.notes)}` : ""}</span>
+              <span>Software by BluNet IT Services</span>
+            </div>
           </div>
           <script>
             window.onload = function() {
@@ -333,9 +561,9 @@ export default function SalesPage() {
       let finalPaymentMethod = paymentMethod;
       const amtPaid = Number(downPayment) || 0;
 
-      if (paymentMethod === "CREDIT" && amtPaid > 0 && amtPaid < grandTotal) {
+      if (paymentMethod === "CREDIT" && amtPaid > 0 && amtPaid < billTotal) {
         finalPaymentMethod = "PARTIAL";
-      } else if (paymentMethod === "CREDIT" && amtPaid >= grandTotal) {
+      } else if (paymentMethod === "CREDIT" && amtPaid >= billTotal) {
         finalPaymentMethod = "CASH";
       }
 
@@ -343,9 +571,14 @@ export default function SalesPage() {
         farmerId: selectedFarmer === "walkin" ? undefined : selectedFarmer, 
         customerName: selectedFarmer === "walkin" ? customerName : undefined,
         customerPhone: selectedFarmer === "walkin" ? customerPhone : undefined,
+        customerAddress: customerAddress.trim() || undefined,
+        customerState: customerState.trim() || undefined,
+        customerGstin: customerGstin.trim() || undefined,
         invoiceNumber: `INV-${Date.now()}`,
         paymentMethod: finalPaymentMethod,
         amountPaid: amtPaid,
+        gstRate: gstPercent,
+        isInterState,
         items: cart.map(item => ({
           productId: item.productId,
           quantity: item.qty,
@@ -441,7 +674,29 @@ export default function SalesPage() {
     });
   };
 
-  const dateBillGrandTotal = dateBillCart.reduce((acc, item) => acc + item.total, 0);
+  const dateBillSubtotal = dateBillCart.reduce((acc, item) => acc + item.total, 0);
+  const dateBillGstPercent = Number(dateBillGstRate) || 0;
+  const dateBillTax = Number(((dateBillSubtotal * dateBillGstPercent) / 100).toFixed(2));
+  const dateBillCgst = dateBillIsInterState ? 0 : Number((dateBillTax / 2).toFixed(2));
+  const dateBillSgst = dateBillIsInterState ? 0 : Number((dateBillTax - dateBillCgst).toFixed(2));
+  const dateBillIgst = dateBillIsInterState ? dateBillTax : 0;
+  const dateBillGrandTotal = Number((dateBillSubtotal + dateBillTax).toFixed(2));
+
+  const calcDateBillTotal = (items: CartItem[]) => {
+    const sub = items.reduce((acc, item) => acc + item.total, 0);
+    const tax = Number(((sub * dateBillGstPercent) / 100).toFixed(2));
+    return Number((sub + tax).toFixed(2));
+  };
+
+  const updateDateBillGst = (nextRate: string, nextInterState: boolean) => {
+    const nextTax = Number(((dateBillSubtotal * (Number(nextRate) || 0)) / 100).toFixed(2));
+    const nextTotal = Number((dateBillSubtotal + nextTax).toFixed(2));
+    if (dateBillPaymentMethod !== "CREDIT" && (dateBillDownPayment === "" || Number(dateBillDownPayment) === dateBillGrandTotal)) {
+      setDateBillDownPayment(nextTotal.toString());
+    }
+    setDateBillGstRate(nextRate);
+    setDateBillIsInterState(nextInterState);
+  };
 
   const addDateBillToCart = (product: Product) => {
     const existing = dateBillCart.find((item) => item.productId === product._id);
@@ -454,8 +709,7 @@ export default function SalesPage() {
       );
       setDateBillCart(newCart);
       if (dateBillPaymentMethod !== "CREDIT") {
-        const newTotal = newCart.reduce((acc, item) => acc + item.total, 0);
-        setDateBillDownPayment(newTotal.toString());
+        setDateBillDownPayment(calcDateBillTotal(newCart).toString());
       }
     } else {
       const newCart = [
@@ -466,12 +720,12 @@ export default function SalesPage() {
           price: product.sellingPrice,
           qty: 1,
           total: product.sellingPrice,
+          hsnCode: product.hsnCode || "",
         },
       ];
       setDateBillCart(newCart);
       if (dateBillPaymentMethod !== "CREDIT") {
-        const newTotal = newCart.reduce((acc, item) => acc + item.total, 0);
-        setDateBillDownPayment(newTotal.toString());
+        setDateBillDownPayment(calcDateBillTotal(newCart).toString());
       }
     }
   };
@@ -538,11 +792,16 @@ export default function SalesPage() {
         farmerId: dateBillSelectedFarmer === "walkin" ? undefined : dateBillSelectedFarmer,
         customerName: dateBillSelectedFarmer === "walkin" ? dateBillCustomerName.trim() : undefined,
         customerPhone: dateBillSelectedFarmer === "walkin" ? (dateBillCustomerPhone.trim() || undefined) : undefined,
+        customerAddress: dateBillCustomerAddress.trim() || undefined,
+        customerState: dateBillCustomerState.trim() || undefined,
+        customerGstin: dateBillCustomerGstin.trim() || undefined,
         invoiceNumber,
         paymentMethod: finalPaymentMethod,
         amountPaid: amtPaid,
         saleDate: chosenDate.toISOString(),
         isDateBill: true,
+        gstRate: dateBillGstPercent,
+        isInterState: dateBillIsInterState,
         notes: dateBillNotes.trim() || `Date Bill (${dateBillDate})`,
         items: dateBillCart.map((item) => ({
           productId: item.productId,
@@ -590,6 +849,86 @@ export default function SalesPage() {
       toast.error(err.message || "Something went wrong while generating Date Bill.");
     } finally {
       setIsSubmittingDateBill(false);
+    }
+  };
+
+  const openReturnDialog = async (sale: any) => {
+    setReturnSale(sale);
+    setReturnReason("");
+    setReturnRefundMethod("CASH");
+    setReturnItems([]);
+    setIsLoadingReturnItems(true);
+    try {
+      let items = sale.items || [];
+      if ((!items || items.length === 0) && sale._id) {
+        const res = await fetch(`${API_BASE_URL}/sales/${sale._id}`, { headers: getHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.data) {
+          items = data.data.items || [];
+        }
+      }
+      setReturnItems(
+        (items || []).map((item: any) => ({
+          itemId: item._id,
+          productName: item.productName || item.productId?.name || "Item",
+          hsnCode: item.hsnCode || "",
+          quantity: Number(item.quantity || 0),
+          maxQty: item.remainingQuantity !== undefined ? Number(item.remainingQuantity) : Number(item.quantity || 0),
+          unitPrice: Number(item.unitPrice || 0),
+          total: Number(item.total || 0),
+          returnQty: String(item.remainingQuantity !== undefined ? Number(item.remainingQuantity) : Number(item.quantity || 0)),
+        }))
+      );
+    } catch (err) {
+      toast.error("Failed to load bill items for return");
+      setReturnSale(null);
+    } finally {
+      setIsLoadingReturnItems(false);
+    }
+  };
+
+  const handleSubmitReturn = async () => {
+    if (!returnSale) return;
+    for (const it of returnItems) {
+      const q = Number(it.returnQty) || 0;
+      if (q < 0 || q > (it.maxQty ?? it.quantity)) {
+        toast.error(`Return quantity for ${formatProductName(it.productName)} must be between 0 and ${it.maxQty ?? it.quantity}.`);
+        return;
+      }
+    }
+    const items = returnItems
+      .map((it) => ({ itemId: it.itemId, quantity: Number(it.returnQty) || 0 }))
+      .filter((it) => it.quantity > 0);
+    if (!items.length) {
+      toast.error("Enter a return quantity for at least one item.");
+      return;
+    }
+
+    setIsSubmittingReturn(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/sales/${returnSale._id}/return`, {
+        method: "POST",
+        headers: { ...getHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items,
+          reason: returnReason.trim() || undefined,
+          refundMethod: returnRefundMethod,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to create sale return");
+      }
+      setReturnSale(null);
+      setReturnResult(data.data);
+      toast.success(
+        `Sale return ${data.data?.returnNumber || ""} created. Refund ₹${Number(data.data?.totalRefund || 0).toLocaleString("en-IN")}`
+      );
+      setReturnSale(null);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to create sale return");
+    } finally {
+      setIsSubmittingReturn(false);
     }
   };
 
@@ -768,7 +1107,7 @@ export default function SalesPage() {
               <div className="flex items-center justify-between">
                 <CardTitle className="text-lg font-bold">Current Sale</CardTitle>
                 <div className="text-right">
-                  <span className="text-[11px] text-muted-foreground block font-medium">Grand Total</span>
+                  <span className="text-[11px] text-muted-foreground block font-medium">Subtotal (excl. GST)</span>
                   <span className="text-xl font-bold text-primary">₹{grandTotal.toLocaleString("en-IN")}</span>
                 </div>
               </div>
@@ -794,7 +1133,7 @@ export default function SalesPage() {
                 disabled={cart.length === 0} 
                 onClick={handleOpenCheckout}
               >
-                <ReceiptText className="mr-2 h-5 w-5" /> Generate Invoice ({cart.length} {cart.length === 1 ? 'item' : 'items'} • ₹{grandTotal.toLocaleString("en-IN")})
+                <ReceiptText className="mr-2 h-5 w-5" /> Generate Invoice ({cart.length} {cart.length === 1 ? 'item' : 'items'} • ₹{billTotal.toLocaleString("en-IN")})
               </Button>
             </CardHeader>
 
@@ -930,11 +1269,107 @@ export default function SalesPage() {
                   onChange={(e) => setCustomerPhone(e.target.value)}
                 />
               </div>
+              <div className="grid gap-2">
+                <Label htmlFor="customerAddress">Address (Optional)</Label>
+                <Input
+                  id="customerAddress"
+                  placeholder="Customer address for bill"
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="customerState">Customer State (Optional)</Label>
+                  <Input
+                    id="customerState"
+                    placeholder="e.g. Karnataka"
+                    value={customerState}
+                    onChange={(e) => setCustomerState(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="customerGstin">Customer GSTIN (Optional)</Label>
+                  <Input
+                    id="customerGstin"
+                    placeholder="GSTIN"
+                    value={customerGstin}
+                    onChange={(e) => setCustomerGstin(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 bg-muted/20 p-3 rounded-lg border">
+              <div className="space-y-1.5">
+                <Label htmlFor="posGstRate" className="text-xs font-semibold">GST Rate</Label>
+                <Select value={gstRate} onValueChange={(val) => updatePosGst(val, isInterState)}>
+                  <SelectTrigger id="posGstRate" className="h-9 bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["0", "5", "12", "18", "28"].map((rate) => (
+                      <SelectItem key={rate} value={rate}>{rate}%</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Customer State</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!isInterState ? "default" : "outline"}
+                    className="text-xs h-9"
+                    onClick={() => updatePosGst(gstRate, false)}
+                  >
+                    Same State
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isInterState ? "default" : "outline"}
+                    className="text-xs h-9"
+                    onClick={() => updatePosGst(gstRate, true)}
+                  >
+                    Different State
+                  </Button>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {isInterState
+                    ? "Different state: IGST only"
+                    : "Same state: CGST + SGST"}
+                </p>
+              </div>
+              <div className="text-xs space-y-1 pt-2 border-t">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Taxable Value</span>
+                  <span>₹{grandTotal.toLocaleString("en-IN")}</span>
+                </div>
+                {!isInterState ? (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">CGST ({gstPercent / 2}%)</span>
+                      <span>₹{posCgst.toLocaleString("en-IN")}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">SGST ({gstPercent / 2}%)</span>
+                      <span>₹{posSgst.toLocaleString("en-IN")}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">IGST ({gstPercent}%)</span>
+                    <span>₹{posIgst.toLocaleString("en-IN")}</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex justify-between items-center text-lg font-bold bg-muted/30 p-3 rounded-lg border">
               <span>Grand Total</span>
-              <span className="text-primary">₹{grandTotal.toLocaleString("en-IN")}</span>
+              <span className="text-primary">₹{billTotal.toLocaleString("en-IN")}</span>
             </div>
 
             <div className="space-y-3">
@@ -943,7 +1378,7 @@ export default function SalesPage() {
                 <Button 
                   type="button" 
                   variant={paymentMethod === "CASH" ? "default" : "outline"} 
-                  onClick={() => { setPaymentMethod("CASH"); setDownPayment(grandTotal.toString()); }}
+                  onClick={() => { setPaymentMethod("CASH"); setDownPayment(billTotal.toString()); }}
                 >
                   Cash
                 </Button>
@@ -971,7 +1406,7 @@ export default function SalesPage() {
                     type="number" 
                     value={downPayment} 
                     onChange={(e) => setDownPayment(e.target.value)} 
-                    max={grandTotal}
+                    max={billTotal}
                     min={0}
                   />
                 </div>
@@ -979,7 +1414,7 @@ export default function SalesPage() {
                 <div className="flex justify-between items-center text-sm p-3 bg-warning/10 text-warning-foreground rounded-lg border border-warning/20">
                   <span className="font-medium">Credit Amount to Ledger:</span>
                   <span className="font-bold">
-                    ₹{Math.max(0, grandTotal - (Number(downPayment) || 0)).toLocaleString("en-IN")}
+                    ₹{Math.max(0, billTotal - (Number(downPayment) || 0)).toLocaleString("en-IN")}
                   </span>
                 </div>
               </div>
@@ -1159,10 +1594,16 @@ export default function SalesPage() {
                         if (f) {
                           setDateBillCustomerName(f.name);
                           setDateBillCustomerPhone(f.phone || "");
+                          setDateBillCustomerAddress(f.address || f.village || "");
+                          setDateBillCustomerState(f.state || "");
+                          setDateBillCustomerGstin(f.gstin || "");
                         }
                       } else {
                         setDateBillCustomerName("");
                         setDateBillCustomerPhone("");
+                        setDateBillCustomerAddress("");
+                        setDateBillCustomerState("");
+                        setDateBillCustomerGstin("");
                       }
                     }}
                   >
@@ -1216,6 +1657,38 @@ export default function SalesPage() {
                     />
                   </div>
                 )}
+                <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-3 mt-1">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="dateBillCustAddress" className="text-xs font-semibold">Customer Address (Optional)</Label>
+                    <Input
+                      id="dateBillCustAddress"
+                      placeholder="Address for bill"
+                      value={dateBillCustomerAddress}
+                      onChange={(e) => setDateBillCustomerAddress(e.target.value)}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="dateBillCustState" className="text-xs font-semibold">Customer State (Optional)</Label>
+                    <Input
+                      id="dateBillCustState"
+                      placeholder="e.g. Karnataka"
+                      value={dateBillCustomerState}
+                      onChange={(e) => setDateBillCustomerState(e.target.value)}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="dateBillCustGstin" className="text-xs font-semibold">Customer GSTIN (Optional)</Label>
+                    <Input
+                      id="dateBillCustGstin"
+                      placeholder="GSTIN"
+                      value={dateBillCustomerGstin}
+                      onChange={(e) => setDateBillCustomerGstin(e.target.value)}
+                      className="h-9"
+                    />
+                  </div>
+                </div>
               </CardContent>
             </Card>
 
@@ -1445,6 +1918,70 @@ export default function SalesPage() {
                           Walk-in customers cannot take credit. Please select a registered farmer.
                         </div>
                       )}
+
+                      <div className="space-y-1.5 pt-2 border-t">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <Label className="text-[11px]">GST Rate</Label>
+                            <Select value={dateBillGstRate} onValueChange={(val) => updateDateBillGst(val, dateBillIsInterState)}>
+                              <SelectTrigger className="h-8 text-xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {["0", "5", "12", "18", "28"].map((rate) => (
+                                  <SelectItem key={rate} value={rate}>{rate}%</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-[11px]">Customer State</Label>
+                            <div className="grid grid-cols-2 gap-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={!dateBillIsInterState ? "default" : "outline"}
+                                className="h-8 text-[10px] px-1"
+                                onClick={() => updateDateBillGst(dateBillGstRate, false)}
+                              >
+                                Same
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={dateBillIsInterState ? "default" : "outline"}
+                                className="h-8 text-[10px] px-1"
+                                onClick={() => updateDateBillGst(dateBillGstRate, true)}
+                              >
+                                Different
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-[11px] space-y-0.5 text-muted-foreground">
+                          <div className="flex justify-between">
+                            <span>Taxable Value</span>
+                            <span>₹{dateBillSubtotal.toLocaleString("en-IN")}</span>
+                          </div>
+                          {!dateBillIsInterState ? (
+                            <>
+                              <div className="flex justify-between">
+                                <span>CGST ({dateBillGstPercent / 2}%)</span>
+                                <span>₹{dateBillCgst.toLocaleString("en-IN")}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>SGST ({dateBillGstPercent / 2}%)</span>
+                                <span>₹{dateBillSgst.toLocaleString("en-IN")}</span>
+                              </div>
+                            </>
+                          ) : (
+                            <div className="flex justify-between">
+                              <span>IGST ({dateBillGstPercent}%)</span>
+                              <span>₹{dateBillIgst.toLocaleString("en-IN")}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
 
                       <div className="flex justify-between items-center text-base font-bold border-t pt-2 mt-1">
                         <span>Total:</span>
@@ -1771,14 +2308,24 @@ export default function SalesPage() {
                         </span>
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 text-xs gap-1 text-primary hover:bg-primary/10"
-                          onClick={() => handlePrintBill(sale)}
-                        >
-                          <Printer className="h-3.5 w-3.5" /> Print
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs gap-1 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => openReturnDialog(sale)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" /> Return
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs gap-1 text-primary hover:bg-primary/10"
+                            onClick={() => handlePrintBill(sale)}
+                          >
+                            <Printer className="h-3.5 w-3.5" /> Print
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))
@@ -1872,6 +2419,38 @@ export default function SalesPage() {
               </table>
 
               <div className="border-t border-dashed border-gray-400 pt-2 mt-2 space-y-1 text-right">
+                {(Number(completedSale.subtotal) > 0 || Number(completedSale.tax) > 0) && (
+                  <>
+                    <div className="flex justify-between text-xs">
+                      <span>Taxable Value:</span>
+                      <span>₹{(Number(completedSale.subtotal || 0) - Number(completedSale.discount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    {Number(completedSale.cgst || 0) > 0 && (
+                      <div className="flex justify-between text-xs">
+                        <span>CGST{Number(completedSale.gstRate) > 0 ? ` (${Number(completedSale.gstRate) / 2}%)` : ""}:</span>
+                        <span>₹{Number(completedSale.cgst).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
+                    {Number(completedSale.sgst || 0) > 0 && (
+                      <div className="flex justify-between text-xs">
+                        <span>SGST{Number(completedSale.gstRate) > 0 ? ` (${Number(completedSale.gstRate) / 2}%)` : ""}:</span>
+                        <span>₹{Number(completedSale.sgst).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
+                    {Number(completedSale.igst || 0) > 0 && (
+                      <div className="flex justify-between text-xs">
+                        <span>IGST{Number(completedSale.gstRate) > 0 ? ` (${Number(completedSale.gstRate)}%)` : ""}:</span>
+                        <span>₹{Number(completedSale.igst).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
+                    {Number(completedSale.cgst || 0) + Number(completedSale.sgst || 0) + Number(completedSale.igst || 0) === 0 && Number(completedSale.tax || 0) > 0 && (
+                      <div className="flex justify-between text-xs">
+                        <span>GST:</span>
+                        <span>₹{Number(completedSale.tax).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    )}
+                  </>
+                )}
                 <div className="flex justify-between font-bold text-base">
                   <span>Grand Total:</span>
                   <span>₹{(completedSale.total ?? completedSale.totalAmount ?? 0).toLocaleString("en-IN")}</span>
@@ -1898,6 +2477,169 @@ export default function SalesPage() {
           <DialogFooter className="print:hidden pt-2 shrink-0">
             <Button variant="outline" size="sm" onClick={() => setCompletedSale(null)}>Close</Button>
             <Button size="sm" onClick={() => handlePrintBill(completedSale)} className="gap-1.5"><ReceiptText className="w-4 h-4" /> Print Bill</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Sale Return Dialog */}
+      <Dialog open={!!returnSale} onOpenChange={(open) => !open && !isSubmittingReturn && setReturnSale(null)}>
+        <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <RotateCcw className="h-5 w-5 text-destructive" /> Sale Return
+            </DialogTitle>
+            <DialogDescription>
+              Invoice {returnSale?.invoiceNumber} · {returnSale?.customerName || returnSale?.farmerId?.name || "Walk-in"}.
+              Enter the quantity to return. Stock goes back and the product amount plus tax is refunded.
+            </DialogDescription>
+          </DialogHeader>
+          {isLoadingReturnItems ? (
+            <div className="flex items-center justify-center h-28">
+              <div className="animate-spin rounded-full h-6 w-6 border-t-2 border-b-2 border-primary"></div>
+            </div>
+          ) : (
+            <div className="space-y-4 py-2">
+              <div className="border rounded-lg overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Item</TableHead>
+                      <TableHead className="text-right">Sold Qty</TableHead>
+                      <TableHead className="text-right">Return Qty</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {returnItems.map((item) => (
+                      <TableRow key={item.itemId}>
+                        <TableCell className="font-medium text-sm">{formatProductName(item.productName)}</TableCell>
+                        <TableCell className="text-right">{item.quantity}</TableCell>
+                        <TableCell className="text-right">
+                          <Input
+                            type="number"
+                            min={0}
+                            max={item.maxQty ?? item.quantity}
+                            step="any"
+                            value={item.returnQty}
+                            onChange={(e) =>
+                              setReturnItems((prev) =>
+                                prev.map((it) => (it.itemId === item.itemId ? { ...it, returnQty: e.target.value } : it))
+                              )
+                            }
+                            className="h-8 w-24 ml-auto text-right"
+                          />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Refund Method</Label>
+                  <Select value={returnRefundMethod} onValueChange={setReturnRefundMethod}>
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {["CASH", "UPI", "CARD", "BANK_TRANSFER"].map((method) => (
+                        <SelectItem key={method} value={method}>{method}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="returnReason">Reason (Optional)</Label>
+                  <Input
+                    id="returnReason"
+                    placeholder="e.g. Damaged / wrong item"
+                    value={returnReason}
+                    onChange={(e) => setReturnReason(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReturnSale(null)} disabled={isSubmittingReturn}>Cancel</Button>
+            <Button variant="destructive" onClick={handleSubmitReturn} disabled={isSubmittingReturn || isLoadingReturnItems}>
+              {isSubmittingReturn ? "Processing..." : "Confirm Return"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Sale Return Result Popup */}
+      <Dialog open={!!returnResult} onOpenChange={(open) => !open && setReturnResult(null)}>
+        <DialogContent className="sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <RotateCcw className="h-5 w-5 text-destructive" /> Sale Returned
+            </DialogTitle>
+            <DialogDescription>
+              Return {returnResult?.returnNumber} against invoice {returnResult?.originalInvoiceNumber || "-"}.
+            </DialogDescription>
+          </DialogHeader>
+          {returnResult && (
+            <div className="space-y-4 py-2">
+              <div className="border rounded-lg overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Returned Item</TableHead>
+                      <TableHead className="text-right">Qty</TableHead>
+                      <TableHead className="text-right">Refund</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {returnResult.items?.map((item: any, idx: number) => (
+                      <TableRow key={idx}>
+                        <TableCell className="text-sm font-medium">{formatProductName(item.productName)}</TableCell>
+                        <TableCell className="text-right">{item.quantity}</TableCell>
+                        <TableCell className="text-right">
+                          ₹{Number(item.total || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <div className="bg-muted/30 border rounded-lg p-3 text-sm space-y-1">
+                <div className="flex justify-between">
+                  <span>Taxable Refund</span>
+                  <span>₹{Number(returnResult.taxableValue || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                </div>
+                {Number(returnResult.cgst || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span>CGST</span>
+                    <span>₹{Number(returnResult.cgst).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                {Number(returnResult.sgst || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span>SGST</span>
+                    <span>₹{Number(returnResult.sgst).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                {Number(returnResult.igst || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span>IGST</span>
+                    <span>₹{Number(returnResult.igst).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                <div className="flex justify-between font-bold text-base border-t pt-1 mt-1">
+                  <span>Total Refund ({returnResult.refundMethod || "CASH"})</span>
+                  <span className="text-primary">
+                    ₹{Number(returnResult.totalRefund || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+              {returnResult.reason && (
+                <p className="text-xs text-muted-foreground">Reason: {returnResult.reason}</p>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button onClick={() => setReturnResult(null)}>Close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
