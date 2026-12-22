@@ -6,9 +6,12 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { API_BASE_URL } from "@/config/api";
 
+type LoginMode = "owner" | "audit";
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const [mode, setMode] = useState<LoginMode>("owner");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -18,6 +21,11 @@ export default function LoginPage() {
       toast.error("Your session has expired. Please log in again to continue.");
     }
   }, [searchParams]);
+
+  const switchMode = (nextMode: LoginMode) => {
+    setMode(nextMode);
+    setPassword("");
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,7 +44,8 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/login`, {
+      const endpoint = mode === "audit" ? "/auth/audit-login" : "/auth/login";
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: cleanPhone, password }),
@@ -52,11 +61,14 @@ export default function LoginPage() {
       if (response.ok && data.success) {
         localStorage.setItem("token", data.data.token);
         localStorage.setItem("user", JSON.stringify(data.data.user));
-        localStorage.setItem("shop", JSON.stringify(data.data.shop));
+        localStorage.setItem("shop", JSON.stringify(data.data.shop || null));
+        localStorage.removeItem("auditShopAccess");
         toast.success("Successfully logged in");
-        
-        // Navigate based on role
-        if (data.data.user?.role === "ADMIN") {
+
+        const role = data.data.user?.role;
+        if (role === "AUDIT") {
+          navigate("/audit");
+        } else if (role === "ADMIN") {
           navigate("/admin");
         } else {
           const targetShopId = data.data.shop?._id || data.data.user?.shopId;
@@ -79,10 +91,39 @@ export default function LoginPage() {
   return (
     <div className="flex flex-col space-y-8">
       <div>
-        <h2 className="text-3xl font-bold tracking-tight text-foreground">Welcome Back</h2>
+        <h2 className="text-3xl font-bold tracking-tight text-foreground">
+          {mode === "audit" ? "Audit Login" : "Welcome Back"}
+        </h2>
         <p className="text-sm text-muted-foreground mt-2">
-          Enter your credentials to access your account.
+          {mode === "audit"
+            ? "Log in to see registered shops and view their sales data for GST filing."
+            : "Enter your credentials to access your account."}
         </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-1">
+        <button
+          type="button"
+          onClick={() => switchMode("owner")}
+          className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+            mode === "owner"
+              ? "bg-background text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Login as Owner
+        </button>
+        <button
+          type="button"
+          onClick={() => switchMode("audit")}
+          className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+            mode === "audit"
+              ? "bg-background text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Login as Audit
+        </button>
       </div>
 
       <form className="space-y-6" onSubmit={handleLogin}>
@@ -97,13 +138,15 @@ export default function LoginPage() {
             onChange={(e) => setPhone(e.target.value)}
           />
         </div>
-        
+
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label htmlFor="password">Password</Label>
-            <Link to="/auth/forgot-password" className="text-sm font-medium text-primary hover:underline">
-              Forgot Password?
-            </Link>
+            {mode === "owner" && (
+              <Link to="/auth/forgot-password" className="text-sm font-medium text-primary hover:underline">
+                Forgot Password?
+              </Link>
+            )}
           </div>
           <Input
             id="password"
@@ -120,16 +163,22 @@ export default function LoginPage() {
         </div>
 
         <Button type="submit" className="w-full gradient-btn shadow-md py-6 text-lg" disabled={isLoading}>
-          {isLoading ? "Logging in..." : "Log In"}
+          {isLoading ? "Logging in..." : mode === "audit" ? "Login as Audit" : "Log In"}
         </Button>
       </form>
 
-      <p className="text-center text-sm text-muted-foreground">
-        Don't have an account?{" "}
-        <Link to="/auth/register" className="font-semibold text-primary hover:underline">
-          Register your shop
-        </Link>
-      </p>
+      {mode === "audit" ? (
+        <p className="text-center text-sm text-muted-foreground">
+          Audit accounts are created by the platform admin. Ask the admin for your credentials.
+        </p>
+      ) : (
+        <p className="text-center text-sm text-muted-foreground">
+          Don't have an account?{" "}
+          <Link to="/auth/register" className="font-semibold text-primary hover:underline">
+            Register your shop
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

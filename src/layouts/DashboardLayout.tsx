@@ -40,6 +40,7 @@ const adminLinks = [
   { name: "Agents", href: "/admin/agents", icon: UserSquare2 },
   { name: "Shops", href: "/admin/shops", icon: Store },
   { name: "Reports", href: "/admin/reports", icon: FileText },
+  { name: "Audit Accounts", href: "/admin/audit-users", icon: UserSquare2 },
   { name: "Telegram Gateway", href: "/admin/telegram-gateway", icon: Settings },
 ];
 
@@ -47,6 +48,10 @@ const agentLinks = [
   { name: "Dashboard", href: "/agent", icon: LayoutDashboard },
   { name: "Register Shop", href: "/agent/register-shop", icon: Store },
   { name: "My Shops", href: "/agent/shops", icon: Package },
+];
+
+const auditLinks = [
+  { name: "Registered Shops", href: "/audit", icon: Store },
 ];
 
 export default function DashboardLayout() {
@@ -126,11 +131,14 @@ export default function DashboardLayout() {
       ];
 
   const currentPath = location.pathname;
+  const isAuditPortal = currentPath.startsWith("/audit");
   let sidebarLinks = shopLinks;
   if (currentPath.startsWith("/admin")) {
     sidebarLinks = adminLinks;
   } else if (currentPath.startsWith("/agent")) {
     sidebarLinks = agentLinks;
+  } else if (isAuditPortal) {
+    sidebarLinks = auditLinks;
   }
 
   const displayName = currentShop?.name || currentUser?.name || "AgroFlow User";
@@ -141,6 +149,7 @@ export default function DashboardLayout() {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     localStorage.removeItem("shop");
+    localStorage.removeItem("auditShopAccess");
     navigate("/auth/login");
   };
 
@@ -247,14 +256,16 @@ export default function DashboardLayout() {
         </div>
         
         <div className="p-4 border-t border-sky-500/40 space-y-2">
-          <Link
-            to={currentShopId ? `/shop/${currentShopId}/settings` : "/settings"}
-            className="flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-white/85 hover:bg-white/15 hover:text-white transition-colors"
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <Settings className={`flex-shrink-0 ${sidebarOpen ? "mr-3" : "mx-auto"} h-5 w-5 text-white`} />
-            {sidebarOpen && <span>Settings</span>}
-          </Link>
+          {!isAuditPortal && (
+            <Link
+              to={currentShopId ? `/shop/${currentShopId}/settings` : "/settings"}
+              className="flex items-center px-3 py-2.5 text-sm font-medium rounded-md text-white/85 hover:bg-white/15 hover:text-white transition-colors"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              <Settings className={`flex-shrink-0 ${sidebarOpen ? "mr-3" : "mx-auto"} h-5 w-5 text-white`} />
+              {sidebarOpen && <span>Settings</span>}
+            </Link>
+          )}
           <button
             onClick={() => {
               handleLogout();
@@ -337,12 +348,16 @@ export default function DashboardLayout() {
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => navigate(currentShopId ? `/shop/${currentShopId}/billing` : "/shop/billing")}>
-                  Software Billing & Plans
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => navigate(currentShopId ? `/shop/${currentShopId}/settings` : "/settings")}>
-                  Settings
-                </DropdownMenuItem>
+                {!isAuditPortal && (
+                  <>
+                    <DropdownMenuItem onClick={() => navigate(currentShopId ? `/shop/${currentShopId}/billing` : "/shop/billing")}>
+                      Software Billing & Plans
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => navigate(currentShopId ? `/shop/${currentShopId}/settings` : "/settings")}>
+                      Settings
+                    </DropdownMenuItem>
+                  </>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="text-destructive" onClick={handleLogout}>
                   Log out

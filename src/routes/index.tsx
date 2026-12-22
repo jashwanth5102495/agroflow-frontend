@@ -22,6 +22,9 @@ import SoftwareBillingPage from "@/features/shop/pages/SoftwareBillingPage";
 import NotificationPage from "@/features/shop/pages/NotificationPage";
 import CashierLayout from "@/layouts/CashierLayout";
 import CashierAuthPage from "@/features/auth/pages/CashierAuthPage";
+import AuditShopsPage from "@/features/audit/pages/AuditShopsPage";
+import AuditSalesPage from "@/features/audit/pages/AuditSalesPage";
+import AdminAuditUsersPage from "@/features/admin/pages/AdminAuditUsersPage";
 
 // Secure Admin Route Guard
 function AdminGuard() {
@@ -31,6 +34,19 @@ function AdminGuard() {
 
   if (!token || user?.role !== "ADMIN") {
     return <Navigate to="/admin/login" replace />;
+  }
+
+  return <Outlet />;
+}
+
+// Audit Route Guard
+function AuditGuard() {
+  const token = localStorage.getItem("token");
+  const userData = localStorage.getItem("user");
+  const user = userData ? JSON.parse(userData) : null;
+
+  if (!token || user?.role !== "AUDIT") {
+    return <Navigate to="/auth/login" replace />;
   }
 
   return <Outlet />;
@@ -50,6 +66,11 @@ function ShopTenantGuard() {
   const user = userData ? JSON.parse(userData) : null;
   const shop = shopData ? JSON.parse(shopData) : null;
   const userShopId = shop?._id || user?.shopId;
+
+  // Audit accounts belong to the audit portal only
+  if (user?.role === "AUDIT") {
+    return <Navigate to="/audit" replace />;
+  }
 
   // Platform Admin has global permissions to inspect any shop
   if (user?.role === "ADMIN") {
@@ -77,6 +98,10 @@ function GenericShopRedirect({ subpath = "" }: { subpath?: string }) {
   const user = userData ? JSON.parse(userData) : null;
   const shop = shopData ? JSON.parse(shopData) : null;
   const userShopId = shop?._id || user?.shopId;
+
+  if (user?.role === "AUDIT") {
+    return <Navigate to="/audit" replace />;
+  }
 
   if (user?.role === "ADMIN") {
     return <Navigate to="/admin" replace />;
@@ -268,6 +293,30 @@ export const router = createBrowserRouter([
           {
             path: "telegram-gateway",
             element: <TelegramGatewayPage />,
+          },
+          {
+            path: "audit-users",
+            element: <AdminAuditUsersPage />,
+          },
+        ],
+      },
+    ],
+  },
+  // Audit Routes
+  {
+    path: "/audit",
+    element: <AuditGuard />,
+    children: [
+      {
+        element: <DashboardLayout />,
+        children: [
+          {
+            index: true,
+            element: <AuditShopsPage />,
+          },
+          {
+            path: "shops/:shopId",
+            element: <AuditSalesPage />,
           },
         ],
       },
