@@ -1,7 +1,8 @@
 import { createBrowserRouter, Navigate, Outlet, useParams } from "react-router-dom";
 import AuthLayout from "@/layouts/AuthLayout";
 import DashboardLayout from "@/layouts/DashboardLayout";
-import LoginPage from "@/features/auth/pages/LoginPage";
+import OwnerLoginPage from "@/features/auth/pages/OwnerLoginPage";
+import AuditLoginPage from "@/features/auth/pages/AuditLoginPage";
 import RegisterShopPage from "@/features/auth/pages/RegisterShopPage";
 import ForgotPasswordPage from "@/features/auth/pages/ForgotPasswordPage";
 import DashboardPage from "@/features/shop/pages/DashboardPage";
@@ -149,7 +150,11 @@ export const router = createBrowserRouter([
     children: [
       {
         path: "login",
-        element: <LoginPage />,
+        element: <OwnerLoginPage />,
+      },
+      {
+        path: "audit-login",
+        element: <AuditLoginPage />,
       },
       {
         path: "register",

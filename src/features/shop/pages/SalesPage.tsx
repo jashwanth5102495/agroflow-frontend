@@ -185,12 +185,13 @@ export default function SalesPage() {
       setCart(
         cart.map((item) =>
           item.productId === product._id
-            ? { ...item, qty: item.qty + 1, total: (item.qty + 1) * item.price }
+            ? { ...item, qty: item.qty + 1, total: (item.qty + 1) * (Number(item.price) || 0) }
             : item
         )
       );
     } else {
-      setCart([...cart, { productId: product._id, name: formatProductName(product.name), price: product.sellingPrice, qty: 1, total: product.sellingPrice, hsnCode: product.hsnCode || "" }]);
+      const price = Number(product.sellingPrice) || 0;
+      setCart([...cart, { productId: product._id, name: formatProductName(product.name), price, qty: 1, total: price, hsnCode: product.hsnCode || "" }]);
     }
   };
 
@@ -198,7 +199,7 @@ export default function SalesPage() {
     setCart(cart.filter((item) => item.productId !== productId));
   };
 
-  const grandTotal = cart.reduce((acc, item) => acc + item.total, 0);
+  const grandTotal = cart.reduce((acc, item) => acc + (Number(item.total) || 0), 0);
   const gstPercent = Number(gstRate) || 0;
   const posTax = Number(((grandTotal * gstPercent) / 100).toFixed(2));
   const posCgst = isInterState ? 0 : Number((posTax / 2).toFixed(2));
@@ -360,8 +361,14 @@ export default function SalesPage() {
     totalsHtml += `<div class="t-row"><span>${esc(cgstLabel)}</span><span>${fmtMoney(hasSplit ? cgst : 0)}</span></div>`;
     totalsHtml += `<div class="t-row"><span>${esc(sgstLabel)}</span><span>${fmtMoney(hasSplit ? sgst : 0)}</span></div>`;
     totalsHtml += `<div class="t-row"><span>${esc(igstLabel)}</span><span>${fmtMoney(hasSplit ? igst : 0)}</span></div>`;
-    if (!hasSplit && legacyTax > 0) {
-      totalsHtml += `<div class="t-row"><span>GST (old bill)</span><span>${fmtMoney(legacyTax)}</span></div>`;
+    const totalTax = Number(saleToPrint.tax || 0) > 0
+      ? Number(saleToPrint.tax)
+      : Number((cgst + sgst + igst) || 0);
+    if (totalTax > 0 && !hasSplit) {
+      totalsHtml += `<div class="t-row"><span>GST Amount (${gstRate}%)</span><span>${fmtMoney(totalTax)}</span></div>`;
+    }
+    if (totalTax > 0 && hasSplit) {
+      totalsHtml += `<div class="t-row"><span>Total GST (${gstRate}%)</span><span>${fmtMoney(totalTax)}</span></div>`;
     }
     totalsHtml += `<div class="t-row total"><span>Total Amount</span><span>${fmtMoney(grandTotal)}</span></div>`;
     if (amountPaid > 0 || saleToPrint.paymentMethod) {
@@ -1209,10 +1216,17 @@ export default function SalesPage() {
       <Dialog open={isCheckoutOpen} onOpenChange={setIsCheckoutOpen}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
-            <DialogTitle>Complete Sale</DialogTitle>
-            <DialogDescription>
-              Review payment details before generating invoice.
-            </DialogDescription>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <DialogTitle>Complete Sale</DialogTitle>
+                <DialogDescription>
+                  Review payment details before generating invoice.
+                </DialogDescription>
+              </div>
+              <Button onClick={handleCheckout} disabled={isSubmitting || (paymentMethod === "CREDIT" && selectedFarmer === "walkin")} size="sm">
+                {isSubmitting ? "Processing..." : "Confirm & Generate"}
+              </Button>
+            </div>
           </DialogHeader>
           <div className="grid gap-6 py-4">
             <div className="space-y-3 bg-muted/20 p-3 rounded-lg border">
@@ -1435,9 +1449,6 @@ export default function SalesPage() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsCheckoutOpen(false)} disabled={isSubmitting}>
               Cancel
-            </Button>
-            <Button onClick={handleCheckout} disabled={isSubmitting || (paymentMethod === "CREDIT" && selectedFarmer === "walkin")}>
-              {isSubmitting ? "Processing..." : "Confirm & Generate"}
             </Button>
           </DialogFooter>
         </DialogContent>
